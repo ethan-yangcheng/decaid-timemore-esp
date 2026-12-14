@@ -1,0 +1,54 @@
+name: Test and package
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - run: node --test test/*.test.mjs
+      - run: python3 scripts/package.py
+      - name: Verify tag matches manifest
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          RELEASE_TAG: '${{ github.ref_name }}'
+        run: |
+          python3 - <<'PY'
+          import json, os
+          version = json.load(open('timemore-esp.reaplugin/manifest.json'))['version']
+          assert os.environ['RELEASE_TAG'] == 'v' + version
+          assert os.path.isfile('docs/releases/' + os.environ['RELEASE_TAG'] + '.md')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: timemore-esp-plugin
+          path: dist/*
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: timemore-esp-plugin
+          path: dist
+      - name: Publish tagged release
+        env:
+          GH_TOKEN: '${{ github.token }}'
+          GH_REPO: '${{ github.repository }}'
+          RELEASE_TAG: '${{ github.ref_name }}'
+        run: gh release create "$RELEASE_TAG" dist/* --verify-tag --title "$RELEASE_TAG · 泰摩 ESP 秤插件" --notes-file "docs/releases/$RELEASE_TAG.md" --latest
